@@ -1987,7 +1987,8 @@ class GemloginCookieGUI:
                         fmt, p_name, cookie_str,
                         username=uname,
                         password=default_pass,
-                        proxy=proxy_str
+                        proxy=proxy_str,
+                        domain=target_domain
                     )
                         
                     with file_lock:
@@ -2175,7 +2176,8 @@ class GemloginCookieGUI:
                         fmt, p_name, cookie_str,
                         username=uname,
                         password=default_pass,
-                        proxy=proxy_str
+                        proxy=proxy_str,
+                        domain=target_domain or domain
                     )
                         
                     if is_txt:

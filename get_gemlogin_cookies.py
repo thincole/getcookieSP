@@ -2001,19 +2001,22 @@ def fetch_shopee_username(cookie_str, domain="shopee.ph", ws_url=None, profile_p
 
     return ""
 
-def build_export_line(fmt, p_name, cookie_str, username="", password="", proxy=""):
+def build_export_line(fmt, p_name, cookie_str, username="", password="", proxy="", domain=None):
     """
     Định dạng dòng xuất ra file TXT theo chế độ người dùng chọn:
     - 'Profile|Cookie|User|Pass|Proxy (EZAff)' (5 cột chuẩn tích hợp Tool Tuấn Anh / EZAff)
     - 'Tên|Cookie' (2 cột)
     - 'Chỉ Cookie' (1 cột)
+    Tên lưu ra file TXT có dạng <Mã Quốc Gia><Tên Profile> (ví dụ: PHPH5001).
     """
     fmt_str = (fmt or "").strip()
     if "Chỉ Cookie" in fmt_str or fmt_str.lower() == "cookie_only":
         return f"{cookie_str}"
+    qg = get_country_code(domain).upper() if domain else ""
+    export_name = f"{qg}{p_name}"
     if "User|Pass" in fmt_str or "EZAff" in fmt_str or fmt_str.lower() == "ezaff":
-        return f"{p_name}|{cookie_str}|{username or ''}|{password or ''}|{proxy or ''}"
-    return f"{p_name}|{cookie_str}"
+        return f"{export_name}|{cookie_str}|{username or ''}|{password or ''}|{proxy or ''}"
+    return f"{export_name}|{cookie_str}"
 
 def get_country_code(domain):
     domain = (domain or "").lower()
@@ -2230,7 +2233,7 @@ def main():
                 if args.format.lower() == "ezaff":
                     uname = fetch_shopee_username(cookie_str, domain=domain, ws_url=ws_url)
                 if is_txt:
-                    out_line = build_export_line(args.format, p_name, cookie_str, username=uname, password=args.password, proxy=proxy_str)
+                    out_line = build_export_line(args.format, p_name, cookie_str, username=uname, password=args.password, proxy=proxy_str, domain=domain or target_domain)
                     txt_file.write(f"{out_line}\n")
                     print(f"   ✅ Đã lấy cookie [{domain}] -> {p_name} | User: {uname or '(trống)'} | Proxy: {proxy_str or 'Không'}")
                 else:
