@@ -386,6 +386,21 @@ class GemloginCookieGUI:
             anchor="w"
         )
         self.no_proxy_check.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        cb_frame3 = tk.Frame(self.left_panel, bg=BG_CARD)
+        cb_frame3.pack(fill=tk.X, pady=(0, 6))
+
+        self.login_by_username_var = tk.BooleanVar(value=True)
+        self.login_by_username_check = tk.Checkbutton(
+            cb_frame3,
+            text="👤 Login Shopee bằng username",
+            variable=self.login_by_username_var,
+            bg=BG_CARD, fg="#38bdf8", selectcolor="#2d2d2d",
+            activebackground=BG_CARD, activeforeground="#38bdf8",
+            font=("Arial", 8, "bold"),
+            anchor="w"
+        )
+        self.login_by_username_check.pack(side=tk.LEFT, fill=tk.X, expand=True)
         
         # Clear site data var
         self.clear_site_data_var = tk.BooleanVar(value=False)
@@ -533,34 +548,6 @@ class GemloginCookieGUI:
         
         self.stop_btn = None
         self.refresh_btn = None
-        
-        self.install_ext_btn = tk.Button(
-            self.left_panel, 
-            text="🧩 CÀI EXTENSION VÀO PROFILE ĐÃ CHỌN", 
-            bg="#1e5f74", 
-            fg=TEXT_WHITE, 
-            activebackground="#133b5c", 
-            activeforeground=TEXT_WHITE,
-            font=("Arial", 9, "bold"),
-            borderwidth=0, 
-            pady=6, 
-            command=self.install_extension_to_selected
-        )
-        self.install_ext_btn.pack(fill=tk.X, pady=2)
-        
-        self.open_with_ext_btn = tk.Button(
-            self.left_panel, 
-            text="🌐 MỞ PROFILE KÈM EXTENSION COOKIE", 
-            bg="#2a5298", 
-            fg=TEXT_WHITE, 
-            activebackground="#1e3c72", 
-            activeforeground=TEXT_WHITE,
-            font=("Arial", 9, "bold"),
-            borderwidth=0, 
-            pady=6, 
-            command=self.open_selected_profiles_with_ext
-        )
-        self.open_with_ext_btn.pack(fill=tk.X, pady=2)
         
         self.clear_data_btn = tk.Button(
             self.left_panel, 
@@ -845,6 +832,7 @@ class GemloginCookieGUI:
                 "mobile_ua": self.mobile_ua_var.get() if hasattr(self, 'mobile_ua_var') else False,
                 "clean_cookie": self.clean_cookie_var.get() if hasattr(self, 'clean_cookie_var') else True,
                 "no_proxy": self.no_proxy_var.get() if hasattr(self, 'no_proxy_var') else True,
+                "login_by_username": self.login_by_username_var.get() if hasattr(self, 'login_by_username_var') else True,
                 "output_file": self.output_entry.get().strip() if hasattr(self, 'output_entry') else "shopee_cookies.txt",
                 "export_format": self.export_format_var.get() if hasattr(self, 'export_format_var') else "Tên|Cookie",
                 "ext_path": self.ext_path_entry.get().strip() if hasattr(self, 'ext_path_entry') else "",
@@ -886,6 +874,9 @@ class GemloginCookieGUI:
 
             if "no_proxy" in config and hasattr(self, 'no_proxy_var'):
                 self.no_proxy_var.set(bool(config["no_proxy"]))
+
+            if "login_by_username" in config and hasattr(self, 'login_by_username_var'):
+                self.login_by_username_var.set(bool(config["login_by_username"]))
                 
             if "output_file" in config and hasattr(self, 'output_entry'):
                 self.output_entry.delete(0, tk.END)
@@ -1692,6 +1683,7 @@ class GemloginCookieGUI:
         output_file = self.output_entry.get().strip() or "shopee_cookies.txt"
         clean_cookie = self.clean_cookie_var.get()
         no_proxy = self.no_proxy_var.get() if hasattr(self, 'no_proxy_var') else True
+        login_by_username = self.login_by_username_var.get() if hasattr(self, 'login_by_username_var') else True
         
         try:
             batch_size = int(self.batch_entry.get().strip())
@@ -1708,21 +1700,24 @@ class GemloginCookieGUI:
             delay = 1
             
         net_mode_confirm = "⚡ Dùng IP mạng chính (Không fake IP)" if no_proxy else "🌐 Dùng Proxy của Profile"
+        login_mode_confirm = "👤 Ưu tiên Login bằng Username + Pass (Fallback FB)" if login_by_username else "📘 Login trực tiếp bằng Facebook"
         if append_mode:
             confirm_title = "Xác nhận Retry Lỗi (Chạy lại Profile lỗi)"
             confirm_msg = (
                 f"Đã tự động lọc và tích chọn {len(selected_ids)} profile bị lỗi / chưa lấy được cookie.\n\n"
                 f"Bạn có muốn chạy lại tự động Đăng nhập & Lấy Cookie cho {len(selected_ids)} profile này không?\n\n"
                 f"• Số luồng: {batch_size} | Độ trễ: {delay}s\n"
+                f"• Chế độ login: {login_mode_confirm}\n"
                 f"• Chế độ mạng: {net_mode_confirm}\n"
-                f"• File lưu: {output_file} (Ghi nối tiếp, giữ nguyên dữ liệu cũ)"
+                f"• File lưu: {output_file} (Trùng ghi đè, mới ghi nối tiếp)"
             )
         else:
             confirm_title = "Xác nhận Tự động Đăng nhập Đa Luồng"
             confirm_msg = (
-                f"Bạn có chắc muốn tự động Đăng nhập (FB / Google Sheet) & Lấy Cookie cho {len(selected_ids)} profile đã chọn không?\n\n"
+                f"Bạn có chắc muốn tự động Đăng nhập & Lấy Cookie cho {len(selected_ids)} profile đã chọn không?\n\n"
                 f"Số luồng chạy đồng thời: {batch_size}\n"
                 f"Độ trễ giãn cách: {delay} giây\n"
+                f"Chế độ login: {login_mode_confirm}\n"
                 f"Chế độ mạng: {net_mode_confirm}\n"
                 f"Domain: {target_domain}\n"
                 f"File lưu: {output_file}"
@@ -1745,14 +1740,15 @@ class GemloginCookieGUI:
         
         threading.Thread(
             target=self.run_auto_fb_login_thread, 
-            args=(selected_ids, target_domain, output_file, clean_cookie, batch_size, delay, no_proxy, append_mode), 
+            args=(selected_ids, target_domain, output_file, clean_cookie, batch_size, delay, no_proxy, append_mode, login_by_username), 
             daemon=True
         ).start()
 
-    def run_auto_fb_login_thread(self, selected_ids, target_domain, output_file, clean_cookie, batch_size=3, delay=1, no_proxy=True, append_mode=False):
+    def run_auto_fb_login_thread(self, selected_ids, target_domain, output_file, clean_cookie, batch_size=3, delay=1, no_proxy=True, append_mode=False, login_by_username=True):
         net_mode_label = "⚡ Không fake IP (Dùng IP mạng chính)" if no_proxy else "🌐 Dùng Proxy của Profile"
-        retry_label = " [RETRY LỖI - GHI NỐI TIẾP]" if append_mode else ""
-        self.log(f"=== Bắt đầu Tự động Đăng nhập ĐA LUỒNG{retry_label} cho {len(selected_ids)} profile (Số luồng: {batch_size} | Độ trễ: {delay}s | Mạng: {net_mode_label}) ===")
+        login_mode_label = "👤 Login bằng Username + Pass (Fallback FB)" if login_by_username else "📘 Login trực tiếp bằng Facebook"
+        retry_label = " [RETRY LỖI]" if append_mode else ""
+        self.log(f"=== Bắt đầu Tự động Đăng nhập ĐA LUỒNG{retry_label} cho {len(selected_ids)} profile (Số luồng: {batch_size} | Độ trễ: {delay}s | Mạng: {net_mode_label} | Chế độ: {login_mode_label}) ===")
         self.log(f"Thị trường: {target_domain} | File lưu: {os.path.abspath(output_file)}")
         
         # Tự động nạp mới Google Sheet theo đúng cột quốc gia (Shopee PH -> Cột F, Shopee MY -> Cột I)
@@ -1920,12 +1916,8 @@ class GemloginCookieGUI:
                     is_logged_in = True
                     self.log(f"✨ [{p_id}] {p_name}: Profile đã có phiên đăng nhập Shopee hợp lệ từ trước!")
                     
-                # 1. BƯỚC 1 (BẮT BUỘC ĐẦU TIÊN): Điền User + Pass (thử lần lượt Khoa01@c -> Khoa01@@c)
+                # Đảm bảo đang ở trang buyer/login nếu chưa đăng nhập
                 if not is_logged_in:
-                    self.log(f"🔐 [{p_id}] {p_name}: Đợi trang đăng nhập tải & điền User + Pass để đăng nhập đầu tiên...")
-                    self.ui_update_queue.put(('status', (p_id, "Điền User + Pass...", STATUS_RUNNING)))
-                    
-                    # Đảm bảo đang ở trang buyer/login
                     try:
                         ws_chk = websocket.create_connection(ws_url, suppress_origin=True, timeout=5)
                         ws_chk.send(json.dumps({'id': 100, 'method': 'Runtime.evaluate', 'params': {'expression': 'window.location.href', 'returnByValue': True}}))
@@ -1936,6 +1928,11 @@ class GemloginCookieGUI:
                         ws_chk.close()
                     except Exception:
                         pass
+
+                # 1. BƯỚC 1: Nếu bật tuỳ chọn 'Login Shopee bằng username' -> Điền User + Pass đầu tiên (thử lần lượt Khoa01@c -> Khoa01@@c)
+                if not is_logged_in and login_by_username:
+                    self.log(f"🔐 [{p_id}] {p_name}: Đợi trang đăng nhập tải & điền User + Pass để đăng nhập đầu tiên...")
+                    self.ui_update_queue.put(('status', (p_id, "Điền User + Pass...", STATUS_RUNNING)))
 
                     first_pw = password_candidates[0]
                     res_saved = extractor.perform_auto_saved_account_login(
@@ -1971,7 +1968,7 @@ class GemloginCookieGUI:
                                 break
 
                 # 1b. Nếu bước 1 dùng tài khoản lưu trong trình duyệt bị lỗi mà trên Google Sheet có Username khác -> Thử điền tiếp Username từ Google Sheet với từng mật khẩu mặc định
-                if not is_logged_in and sheet_username and (not saved_user or saved_user.strip().lower() != sheet_username.strip().lower()):
+                if not is_logged_in and login_by_username and sheet_username and (not saved_user or saved_user.strip().lower() != sheet_username.strip().lower()):
                     for pw_try in password_candidates:
                         if self.stop_requested or is_logged_in:
                             break
@@ -1984,9 +1981,12 @@ class GemloginCookieGUI:
                             used_password = pw_try
                             break
                         
-                # 2. BƯỚC 2 (FALLBACK): CHỈ KHI đăng nhập bằng User + Pass không thành công mới chuyển sang đăng nhập bằng Facebook
+                # 2. BƯỚC 2: Đăng nhập bằng Facebook (trực tiếp nếu tắt 'Login Shopee bằng username', hoặc fallback nếu User + Pass không thành công)
                 if not is_logged_in:
-                    self.log(f"🔄 [{p_id}] {p_name}: Đăng nhập bằng User + Pass không thành công -> Chuyển sang đăng nhập bằng Facebook...")
+                    if login_by_username:
+                        self.log(f"🔄 [{p_id}] {p_name}: Đăng nhập bằng User + Pass không thành công -> Chuyển sang đăng nhập bằng Facebook...")
+                    else:
+                        self.log(f"📘 [{p_id}] {p_name}: Đang đăng nhập trực tiếp bằng Facebook...")
                     self.ui_update_queue.put(('status', (p_id, "Đang login bằng FB...", STATUS_RUNNING)))
                     ok_fb, msg_fb = extractor.perform_auto_facebook_login(ws_url, domain=target_domain, debug_addr=debug_addr)
                     
