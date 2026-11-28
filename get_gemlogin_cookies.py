@@ -1187,11 +1187,44 @@ def col_letter_to_index(col):
             return -1
     return idx - 1
 
+DEFAULT_SHOPEE_PASSWORDS = ("Khoa01@c", "Khoa01@@c")
+
+def get_password_candidates(configured_pass="Khoa01@c"):
+    """
+    Trả về danh sách mật khẩu thử lần lượt khi đăng nhập Shopee.
+    Luôn bao gồm 2 mật khẩu mặc định: 'Khoa01@c' và 'Khoa01@@c' (không trùng lặp).
+    """
+    candidates = []
+    if configured_pass:
+        for part in re.split(r'[|,\n;]+', str(configured_pass)):
+            pw = part.strip()
+            if pw and pw not in candidates:
+                candidates.append(pw)
+    for pw in DEFAULT_SHOPEE_PASSWORDS:
+        if pw not in candidates:
+            candidates.append(pw)
+    return candidates
+
+def resolve_user_col_for_domain(domain, fallback_col="F"):
+    """
+    Xác định cột Username chuẩn trên Google Sheet theo quốc gia Shopee:
+    - shopee.ph -> Cột F
+    - shopee.com.my -> Cột I
+    - Các thị trường khác -> Dùng cột người dùng cấu hình (fallback_col)
+    """
+    norm = (domain or "").strip().lstrip('.').lower()
+    if norm == "shopee.ph":
+        return "F"
+    if norm == "shopee.com.my":
+        return "I"
+    col = (fallback_col or "F").strip().upper()
+    return col if col else "F"
+
 def fetch_accounts_from_google_sheet(sheet_url, user_col="F", profile_col="E"):
     """
-    Tải danh sách tài khoản từ Google Sheet theo cột cấu hình.
-    user_col: Cột chứa Username Shopee (mặc định F cho sheet Regnik PH)
-    profile_col: Cột chứa Tên Profile Gemlogin (mặc định E cho sheet Regnik PH)
+    Tải danh sách tài khoản từ Google Sheet theo đúng cột cấu hình.
+    user_col: Cột chứa Username Shopee (F cho Shopee PH, I cho Shopee MY)
+    profile_col: Cột chứa Tên Profile Gemlogin (mặc định E)
     Trả về (account_map {profile_name_upper: username}, message).
     """
     csv_url = parse_google_sheet_url_to_csv_url(sheet_url)
@@ -1204,6 +1237,8 @@ def fetch_accounts_from_google_sheet(sheet_url, user_col="F", profile_col="E"):
     if u_idx < 0: u_idx = 5  # Default F
     if p_idx < 0: p_idx = 4  # Default E
     max_idx = max(u_idx, p_idx)
+    
+    header_tokens = {'ph', 'my', 'id', 'vn', 'th', 'tw', 'sg', 'username', 'user', 'tk shopee'}
     
     try:
         req = urllib.request.Request(
@@ -1220,17 +1255,11 @@ def fetch_accounts_from_google_sheet(sheet_url, user_col="F", profile_col="E"):
                 username = row[u_idx].strip()
                 p_name = row[p_idx].strip().upper()
                 if (username and p_name and ' ' not in username
-                        and username.lower() != 'ph'
+                        and username.lower() not in header_tokens
                         and not p_name.startswith('TÊN')
                         and not username.lower().startswith('user')
                         and not username.lower().startswith('id ')):
                     account_map[p_name] = username
-            # Tự động nhận diện cấu trúc chuẩn Sheet Regnik (Cột E = PH3001, Cột F = Username Shopee)
-            if len(row) > 5:
-                col_e = row[4].strip().upper()
-                col_f = row[5].strip()
-                if col_e.startswith('PH') and col_f and ' ' not in col_f and not col_f.lower().startswith('id '):
-                    account_map[col_e] = col_f
                     
         return account_map, f"Đã nạp {len(account_map)} tài khoản từ Google Sheet (Cột {str(user_col).upper()}: User, Cột {str(profile_col).upper()}: Profile)."
     except Exception as e:
@@ -1649,6 +1678,38 @@ def check_captcha_or_otp_presence(ws_url):
     except Exception:
         return False
 
+def check_login_error_presence(ws_url):
+    """
+    Kiểm tra xem trang đăng nhập Shopee có hiển thị thông báo sai tài khoản/mật khẩu hay lỗi login không,
+    để chuyển nhanh sang mật khẩu dự phòng (ví dụ Khoa01@c -> Khoa01@@c) mà không cần đợi hết 16 giây.
+    """
+    try:
+        ws = websocket.create_connection(ws_url, suppress_origin=True, timeout=4)
+        check_js = """
+        (() => {
+            const url = window.location.href.toLowerCase();
+            if (!url.includes('buyer/login')) return false;
+            const bodyText = (document.body.innerText || '').toLowerCase();
+            const errKeywords = [
+                'incorrect',
+                'is wrong',
+                'login failed',
+                'does not exist',
+                'không đúng',
+                'sai mật khẩu',
+                'đăng nhập không thành công',
+                'tài khoản không tồn tại'
+            ];
+            return errKeywords.some(k => bodyText.includes(k));
+        })()
+        """
+        ws.send(json.dumps({'id': 502, 'method': 'Runtime.evaluate', 'params': {'expression': check_js, 'returnByValue': True}}))
+        res = json.loads(ws.recv()).get('result', {}).get('result', {}).get('value', False)
+        ws.close()
+        return bool(res)
+    except Exception:
+        return False
+
 def extract_cookies_via_cdp(ws_url, target_domain=None, mobile_ua=False):
     """
     Kết nối CDP lấy cookie & User Agent.
@@ -1844,17 +1905,18 @@ def extract_saved_credentials_from_profile_db(profile_path, domain="shopee.ph"):
                 return p.strip()
             return ""
 
-        # Ưu tiên 1: Khớp chính xác target_domain (ví dụ shopee.ph)
+        # Ưu tiên 1: Khớp chính xác target_domain (ví dụ shopee.ph hoặc shopee.com.my)
         for orig, usr, pw_raw in rows:
             if target_domain in (orig or "").lower() and usr and usr.strip():
                 pw = parse_pw(pw_raw)
                 return usr.strip(), pw
                 
-        # Ưu tiên 2: Khớp bất kỳ domain shopee nào
-        for orig, usr, pw_raw in rows:
-            if "shopee." in (orig or "").lower() and usr and usr.strip():
-                pw = parse_pw(pw_raw)
-                return usr.strip(), pw
+        # Chỉ fallback sang domain shopee khác khi người dùng không chọn domain cụ thể (ALL)
+        if not domain or str(domain).strip().lower() == "all":
+            for orig, usr, pw_raw in rows:
+                if "shopee." in (orig or "").lower() and usr and usr.strip():
+                    pw = parse_pw(pw_raw)
+                    return usr.strip(), pw
     except Exception:
         pass
     finally:

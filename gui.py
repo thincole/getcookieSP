@@ -336,7 +336,7 @@ class GemloginCookieGUI:
             "TH (Thái Lan)",
             "TW (Đài Loan)"
         ]
-        self.country_menu = tk.OptionMenu(self.left_panel, self.country_var, *self.country_options)
+        self.country_menu = tk.OptionMenu(self.left_panel, self.country_var, *self.country_options, command=self.on_country_changed)
         self.country_menu.config(
             bg="#2d2d2d", fg=TEXT_WHITE, activebackground=BG_HOVER, activeforeground=TEXT_WHITE,
             highlightthickness=0, borderwidth=0, font=("Arial", 9)
@@ -485,14 +485,14 @@ class GemloginCookieGUI:
         u_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 2))
         tk.Label(u_box, text="Cột User:", fg=TEXT_GRAY, bg=BG_CARD, font=("Arial", 8)).pack(anchor="w")
         self.user_col_entry = tk.Entry(u_box, bg="#2d2d2d", fg=TEXT_WHITE, insertbackground=TEXT_WHITE, borderwidth=0, font=("Arial", 9, "bold"), justify="center")
-        self.user_col_entry.insert(0, "E")
+        self.user_col_entry.insert(0, "F")
         self.user_col_entry.pack(fill=tk.X, ipady=2)
         
         p_box = tk.Frame(acc_config_frame, bg=BG_CARD)
         p_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 2))
         tk.Label(p_box, text="Cột Profile:", fg=TEXT_GRAY, bg=BG_CARD, font=("Arial", 8)).pack(anchor="w")
         self.profile_col_entry = tk.Entry(p_box, bg="#2d2d2d", fg=TEXT_WHITE, insertbackground=TEXT_WHITE, borderwidth=0, font=("Arial", 9, "bold"), justify="center")
-        self.profile_col_entry.insert(0, "G")
+        self.profile_col_entry.insert(0, "E")
         self.profile_col_entry.pack(fill=tk.X, ipady=2)
         
         pw_box = tk.Frame(acc_config_frame, bg=BG_CARD)
@@ -913,9 +913,40 @@ class GemloginCookieGUI:
             if "default_pass" in config and hasattr(self, 'default_pass_entry'):
                 self.default_pass_entry.delete(0, tk.END)
                 self.default_pass_entry.insert(0, str(config["default_pass"]))
+
+            self.sync_country_ui(update_user_col=False)
                 
         except Exception as e:
             print(f"Error loading config: {e}")
+
+    def sync_country_ui(self, update_user_col=True):
+        """Đồng bộ nhãn nút xoá data và cột User Google Sheet theo quốc gia đang chọn (PH -> F, MY -> I)"""
+        country = self.country_var.get() if hasattr(self, 'country_var') else "PH (Philippines)"
+        domain_map = {
+            "Tất cả (All)": "SHOPEE.PH",
+            "VN (Việt Nam)": "SHOPEE.VN",
+            "PH (Philippines)": "SHOPEE.PH",
+            "MY (Malaysia)": "SHOPEE.COM.MY",
+            "ID (Indonesia)": "SHOPEE.CO.ID",
+            "TH (Thái Lan)": "SHOPEE.CO.TH",
+            "TW (Đài Loan)": "SHOPEE.TW"
+        }
+        if hasattr(self, 'clear_data_btn') and self.clear_data_btn:
+            dom_lbl = domain_map.get(country, "SHOPEE.PH")
+            self.clear_data_btn.config(text=f"🧹 XOÁ COOKIE & SITE DATA ({dom_lbl})")
+        if update_user_col and hasattr(self, 'user_col_entry'):
+            col_map = {
+                "PH (Philippines)": "F",
+                "MY (Malaysia)": "I",
+                "ID (Indonesia)": "K"
+            }
+            if country in col_map:
+                self.user_col_entry.delete(0, tk.END)
+                self.user_col_entry.insert(0, col_map[country])
+
+    def on_country_changed(self, selected_country=None):
+        self.sync_country_ui(update_user_col=True)
+        self.save_config()
 
     def on_closing(self):
         """Lưu cấu hình khi đóng phần mềm"""
@@ -1602,14 +1633,27 @@ class GemloginCookieGUI:
         )
 
     def load_google_sheet_accounts(self):
-        """Nạp danh sách tài khoản từ link Google Sheet theo cột User & Profile cấu hình"""
+        """Nạp danh sách tài khoản từ link Google Sheet theo cột User & Profile cấu hình (PH -> F, MY -> I)"""
         url = self.sheet_url_entry.get().strip()
         if not url:
             messagebox.showwarning("Cảnh báo", "Vui lòng dán Link Google Sheet trước khi nạp.")
             return
             
-        user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else "E"
-        profile_col = self.profile_col_entry.get().strip() if hasattr(self, 'profile_col_entry') else "G"
+        country_domain_map = {
+            "PH (Philippines)": "shopee.ph",
+            "MY (Malaysia)": "shopee.com.my",
+            "ID (Indonesia)": "shopee.co.id",
+            "VN (Việt Nam)": "shopee.vn",
+            "TH (Thái Lan)": "shopee.co.th",
+            "TW (Đài Loan)": "shopee.tw"
+        }
+        cur_domain = country_domain_map.get(self.country_var.get(), "")
+        raw_user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else "F"
+        user_col = extractor.resolve_user_col_for_domain(cur_domain, raw_user_col)
+        if cur_domain in ("shopee.ph", "shopee.com.my") and hasattr(self, 'user_col_entry'):
+            self.user_col_entry.delete(0, tk.END)
+            self.user_col_entry.insert(0, user_col)
+        profile_col = self.profile_col_entry.get().strip() if hasattr(self, 'profile_col_entry') else "E"
         
         self.log(f"📥 Đang tải danh sách tài khoản từ Google Sheet (Cột {user_col.upper()}: User, Cột {profile_col.upper()}: Profile)...")
         accs, msg = extractor.fetch_accounts_from_google_sheet(url, user_col=user_col, profile_col=profile_col)
@@ -1711,22 +1755,27 @@ class GemloginCookieGUI:
         self.log(f"=== Bắt đầu Tự động Đăng nhập ĐA LUỒNG{retry_label} cho {len(selected_ids)} profile (Số luồng: {batch_size} | Độ trễ: {delay}s | Mạng: {net_mode_label}) ===")
         self.log(f"Thị trường: {target_domain} | File lưu: {os.path.abspath(output_file)}")
         
-        # Tự động nạp mới Google Sheet mỗi khi chạy để luôn cập nhật đầy đủ tài khoản mới nhất
+        # Tự động nạp mới Google Sheet theo đúng cột quốc gia (Shopee PH -> Cột F, Shopee MY -> Cột I)
         sheet_url = self.sheet_url_entry.get().strip() if hasattr(self, 'sheet_url_entry') else ''
-        user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else 'F'
+        raw_user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else 'F'
+        effective_user_col = extractor.resolve_user_col_for_domain(target_domain, raw_user_col)
         profile_col = self.profile_col_entry.get().strip() if hasattr(self, 'profile_col_entry') else 'E'
+        sheet_loaded = False
         
         if sheet_url:
-            accs, msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col=user_col or 'F', profile_col=profile_col or 'E')
+            accs, msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col=effective_user_col, profile_col=profile_col or 'E')
             if accs:
                 self.account_map = accs
+                sheet_loaded = True
                 self.log(f"📥 {msg}")
-            elif not getattr(self, 'account_map', None):
+            else:
                 self.log(f"⚠️ {msg}")
             
         default_pass = self.default_pass_entry.get().strip() if hasattr(self, 'default_pass_entry') else 'Khoa01@c'
         if not default_pass:
             default_pass = 'Khoa01@c'
+        password_candidates = extractor.get_password_candidates(default_pass)
+        self.log(f"🔑 Mật khẩu mặc định thử lần lượt: {' -> '.join(password_candidates)}")
         
         self.running_ids_before = extractor.get_running_profiles()
         is_txt = output_file.endswith('.txt')
@@ -1764,6 +1813,18 @@ class GemloginCookieGUI:
             p_path = p_info.get('profile_path') if p_info else f"F:\\gemlogin\\profiles\\{p_id}"
             if not p_path or not os.path.exists(p_path):
                 p_path = f"F:\\gemlogin\\profiles\\{p_id}"
+
+            acc_map = getattr(self, 'account_map', {}) or {}
+            sheet_username = extractor.lookup_username_for_profile(acc_map, p_name)
+
+            # Kiểm tra bắt buộc: Nếu Cột F (Shopee PH) hoặc Cột I (Shopee MY) trống -> Bỏ qua không mở trình duyệt & không lấy cookie
+            if target_domain in ("shopee.ph", "shopee.com.my") and sheet_url and sheet_loaded and not sheet_username:
+                self.log(f"⏭️ [{p_id}] {p_name}: Cột {effective_user_col} ({target_domain}) trên Google Sheet trống -> Bỏ qua không lấy cookie!")
+                self.ui_update_queue.put(('status', (p_id, f"Bỏ qua (Trống cột {effective_user_col})", STATUS_READY)))
+                with file_lock:
+                    processed_count += 1
+                    self.ui_update_queue.put(('progress', (processed_count, total_selected)))
+                return
             
             self.ui_update_queue.put(('status', (p_id, "Đang mở...", STATUS_RUNNING)))
             self.log(f"🚀 [{p_id}] {p_name}: Đang mở trình duyệt...")
@@ -1805,8 +1866,46 @@ class GemloginCookieGUI:
                 is_logged_in = False
                 cookie_tuple = None
                 saved_user = ""
-                acc_map = getattr(self, 'account_map', {}) or {}
-                sheet_username = extractor.lookup_username_for_profile(acc_map, p_name)
+                used_password = password_candidates[0]
+
+                def poll_login_attempt(user_label="", pw_label=""):
+                    nonlocal is_logged_in, cookie_tuple, ua
+                    for tick in range(8):
+                        if self.stop_requested:
+                            break
+                        time.sleep(2)
+                        c_list, cur_ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
+                        ua = cur_ua
+                        fmt_c = extractor.format_cookies(c_list, target_domain=target_domain, clean_mode=clean_cookie)
+                        cookie_tuple = fmt_c.get(target_domain)
+                        if cookie_tuple and cookie_tuple[1]:
+                            is_logged_in = True
+                            u_disp = f" '{user_label}'" if user_label else ""
+                            p_disp = f" (Pass: {pw_label})" if pw_label else ""
+                            self.log(f"🎉 [{p_id}] {p_name}: Đăng nhập bằng User + Pass{u_disp}{p_disp} thành công!")
+                            return True
+                        # Nếu sau 4 giây Shopee báo sai tài khoản/mật khẩu (và không phải Captcha) -> dừng sớm để thử mật khẩu tiếp theo
+                        if tick >= 1 and extractor.check_login_error_presence(ws_url) and not extractor.check_captcha_or_otp_presence(ws_url):
+                            self.log(f"⚠️ [{p_id}] {p_name}: Mật khẩu '{pw_label}' chưa khớp, chuyển thử mật khẩu tiếp theo...")
+                            return False
+                    # Bắt Captcha/OTP nếu có
+                    if not is_logged_in and extractor.check_captcha_or_otp_presence(ws_url):
+                        self.log(f"⚠️ [{p_id}] {p_name}: Phát hiện Captcha/OTP! Đang chờ bạn thao tác giải (tối đa 90 giây)...")
+                        self.ui_update_queue.put(('status', (p_id, "Chờ giải Captcha/OTP", STATUS_WARNING)))
+                        start_wait = time.time()
+                        while time.time() - start_wait < 90:
+                            if self.stop_requested:
+                                break
+                            time.sleep(3)
+                            c_list, cur_ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
+                            ua = cur_ua
+                            fmt_c = extractor.format_cookies(c_list, target_domain=target_domain, clean_mode=clean_cookie)
+                            cookie_tuple = fmt_c.get(target_domain)
+                            if cookie_tuple and cookie_tuple[1]:
+                                is_logged_in = True
+                                self.log(f"🎉 [{p_id}] {p_name}: Đã phát hiện giải Captcha/OTP thành công!")
+                                return True
+                    return False
                 
                 # 0. Kiểm tra trước: Profile đã login Shopee sẵn chưa?
                 cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
@@ -1816,7 +1915,7 @@ class GemloginCookieGUI:
                     is_logged_in = True
                     self.log(f"✨ [{p_id}] {p_name}: Profile đã có phiên đăng nhập Shopee hợp lệ từ trước!")
                     
-                # 1. BƯỚC 1 (BẮT BUỘC ĐẦU TIÊN): Điền User + Pass vào để đăng nhập trước
+                # 1. BƯỚC 1 (BẮT BUỘC ĐẦU TIÊN): Điền User + Pass (thử lần lượt Khoa01@c -> Khoa01@@c)
                 if not is_logged_in:
                     self.log(f"🔐 [{p_id}] {p_name}: Đợi trang đăng nhập tải & điền User + Pass để đăng nhập đầu tiên...")
                     self.ui_update_queue.put(('status', (p_id, "Điền User + Pass...", STATUS_RUNNING)))
@@ -1833,10 +1932,11 @@ class GemloginCookieGUI:
                     except Exception:
                         pass
 
+                    first_pw = password_candidates[0]
                     res_saved = extractor.perform_auto_saved_account_login(
                         ws_url,
                         domain=target_domain,
-                        default_password=default_pass,
+                        default_password=first_pw,
                         profile_path=p_path,
                         fallback_username=sheet_username
                     )
@@ -1847,74 +1947,37 @@ class GemloginCookieGUI:
                     self.log(f"👉 [{p_id}] {p_name}: {msg_saved}")
                     
                     if ok_saved:
-                        # Chờ kiểm tra kết quả đăng nhập (tối đa 16 giây = 8 lần x 2s)
-                        for _ in range(8):
-                            if self.stop_requested:
-                                break
-                            time.sleep(2)
-                            cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
-                            formatted = extractor.format_cookies(cookies_list, target_domain=target_domain, clean_mode=clean_cookie)
-                            cookie_tuple = formatted.get(target_domain)
-                            if cookie_tuple and cookie_tuple[1]:
-                                is_logged_in = True
-                                user_display = f" '{saved_user}'" if saved_user else ""
-                                self.log(f"🎉 [{p_id}] {p_name}: Đăng nhập bằng User + Pass{user_display} thành công!")
-                                break
-                                
-                        # Bắt Captcha/OTP nếu có
-                        if not is_logged_in and extractor.check_captcha_or_otp_presence(ws_url):
-                            self.log(f"⚠️ [{p_id}] {p_name}: Phát hiện Captcha/OTP! Đang chờ bạn thao tác giải (tối đa 90 giây)...")
-                            self.ui_update_queue.put(('status', (p_id, "Chờ giải Captcha/OTP", STATUS_WARNING)))
-                            start_wait = time.time()
-                            while time.time() - start_wait < 90:
-                                if self.stop_requested:
-                                    break
-                                time.sleep(3)
-                                cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
-                                formatted = extractor.format_cookies(cookies_list, target_domain=target_domain, clean_mode=clean_cookie)
-                                cookie_tuple = formatted.get(target_domain)
-                                if cookie_tuple and cookie_tuple[1]:
-                                    is_logged_in = True
-                                    self.log(f"🎉 [{p_id}] {p_name}: Đã phát hiện giải Captcha/OTP thành công!")
-                                    break
+                        if poll_login_attempt(user_label=saved_user, pw_label=first_pw):
+                            used_password = first_pw
 
-                # 1b. Nếu bước 1 dùng tài khoản lưu trong trình duyệt bị lỗi mà trên Google Sheet có Username khác -> Thử điền tiếp Username từ Google Sheet
+                    # Nếu mật khẩu đầu (Khoa01@c) chưa được -> Thử tiếp các mật khẩu mặc định còn lại (Khoa01@@c) với cùng tài khoản
+                    primary_user = saved_user or sheet_username
+                    if not is_logged_in and primary_user and len(password_candidates) > 1:
+                        for alt_pw in password_candidates[1:]:
+                            if self.stop_requested or is_logged_in:
+                                break
+                            self.log(f"🔑 [{p_id}] {p_name}: Thử đăng nhập tài khoản '{primary_user}' với mật khẩu '{alt_pw}'...")
+                            self.ui_update_queue.put(('status', (p_id, f"Thử pass {alt_pw}...", STATUS_RUNNING)))
+                            ok_alt, msg_alt = extractor.perform_auto_form_login(ws_url, domain=target_domain, username=primary_user, password=alt_pw)
+                            self.log(f"👉 [{p_id}] {p_name}: {msg_alt}")
+                            if ok_alt and poll_login_attempt(user_label=primary_user, pw_label=alt_pw):
+                                used_password = alt_pw
+                                saved_user = primary_user
+                                break
+
+                # 1b. Nếu bước 1 dùng tài khoản lưu trong trình duyệt bị lỗi mà trên Google Sheet có Username khác -> Thử điền tiếp Username từ Google Sheet với từng mật khẩu mặc định
                 if not is_logged_in and sheet_username and (not saved_user or saved_user.strip().lower() != sheet_username.strip().lower()):
-                    self.log(f"🔑 [{p_id}] {p_name}: Thử điền tiếp User từ Google Sheet '{sheet_username}' (Mật khẩu: {default_pass})...")
-                    self.ui_update_queue.put(('status', (p_id, f"Điền User Sheet {sheet_username}...", STATUS_RUNNING)))
-                    ok_form, msg_form = extractor.perform_auto_form_login(ws_url, domain=target_domain, username=sheet_username, password=default_pass)
-                    self.log(f"👉 [{p_id}] {p_name}: {msg_form}")
-                    if ok_form:
-                        saved_user = sheet_username
-                        # Chờ kiểm tra kết quả đăng nhập (tối đa 16 giây = 8 lần x 2s)
-                        for _ in range(8):
-                            if self.stop_requested:
-                                break
-                            time.sleep(2)
-                            cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
-                            formatted = extractor.format_cookies(cookies_list, target_domain=target_domain, clean_mode=clean_cookie)
-                            cookie_tuple = formatted.get(target_domain)
-                            if cookie_tuple and cookie_tuple[1]:
-                                is_logged_in = True
-                                self.log(f"🎉 [{p_id}] {p_name}: Đăng nhập bằng User + Pass '{sheet_username}' thành công!")
-                                break
-                        
-                        # Nếu gặp Captcha / OTP -> Đứng yên chờ người dùng giải (tối đa 90 giây)
-                        if not is_logged_in and extractor.check_captcha_or_otp_presence(ws_url):
-                            self.log(f"⚠️ [{p_id}] {p_name}: Phát hiện Captcha/OTP! Đang đứng yên chờ bạn thao tác giải (tối đa 90 giây)...")
-                            self.ui_update_queue.put(('status', (p_id, "Chờ giải Captcha/OTP", STATUS_WARNING)))
-                            start_wait = time.time()
-                            while time.time() - start_wait < 90:
-                                if self.stop_requested:
-                                    break
-                                time.sleep(3)
-                                cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=False)
-                                formatted = extractor.format_cookies(cookies_list, target_domain=target_domain, clean_mode=clean_cookie)
-                                cookie_tuple = formatted.get(target_domain)
-                                if cookie_tuple and cookie_tuple[1]:
-                                    is_logged_in = True
-                                    self.log(f"🎉 [{p_id}] {p_name}: Đã phát hiện giải Captcha/OTP thành công!")
-                                    break
+                    for pw_try in password_candidates:
+                        if self.stop_requested or is_logged_in:
+                            break
+                        self.log(f"🔑 [{p_id}] {p_name}: Thử điền User từ Google Sheet '{sheet_username}' (Mật khẩu: {pw_try})...")
+                        self.ui_update_queue.put(('status', (p_id, f"Điền Sheet {sheet_username}...", STATUS_RUNNING)))
+                        ok_form, msg_form = extractor.perform_auto_form_login(ws_url, domain=target_domain, username=sheet_username, password=pw_try)
+                        self.log(f"👉 [{p_id}] {p_name}: {msg_form}")
+                        if ok_form and poll_login_attempt(user_label=sheet_username, pw_label=pw_try):
+                            saved_user = sheet_username
+                            used_password = pw_try
+                            break
                         
                 # 2. BƯỚC 2 (FALLBACK): CHỈ KHI đăng nhập bằng User + Pass không thành công mới chuyển sang đăng nhập bằng Facebook
                 if not is_logged_in:
@@ -1986,7 +2049,7 @@ class GemloginCookieGUI:
                     out_line = extractor.build_export_line(
                         fmt, p_name, cookie_str,
                         username=uname,
-                        password=default_pass,
+                        password=used_password,
                         proxy=proxy_str,
                         domain=target_domain
                     )
@@ -2002,7 +2065,7 @@ class GemloginCookieGUI:
                             csv_file.flush()
                     status_text = "Đã lấy Cookie (Đã login)"
                     status_color = STATUS_SUCCESS
-                    self.log(f"✅ [{p_id}] {p_name}: Trích xuất thành công! (User: {uname or 'N/A'} | Pass: {default_pass} | Proxy: {proxy_str or 'Không'})")
+                    self.log(f"✅ [{p_id}] {p_name}: Trích xuất thành công! (User: {uname or 'N/A'} | Pass: {used_password} | Proxy: {proxy_str or 'Không'})")
                 elif cookie_str:
                     status_text = "Lỗi / Chưa login"
                     status_color = STATUS_ERROR
@@ -2046,15 +2109,39 @@ class GemloginCookieGUI:
         self.log(f"Quốc gia: {country_label} | Định dạng: {fmt} | Lô: {batch_size}")
         self.log(f"File lưu kết quả: {os.path.abspath(output_file)}")
         
-        # Tự động nạp Google Sheet nếu dùng định dạng EZAff để dự phòng ánh xạ Username
+        # Tự động nạp Google Sheet để kiểm tra cột F (Shopee PH) / cột I (Shopee MY) và dự phòng ánh xạ Username
         sheet_url = self.sheet_url_entry.get().strip() if hasattr(self, 'sheet_url_entry') else ''
-        user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else 'F'
+        raw_user_col = self.user_col_entry.get().strip() if hasattr(self, 'user_col_entry') else 'F'
+        effective_user_col = extractor.resolve_user_col_for_domain(target_domain, raw_user_col)
         profile_col = self.profile_col_entry.get().strip() if hasattr(self, 'profile_col_entry') else 'E'
-        if ("User|Pass" in fmt or "EZAff" in fmt) and sheet_url:
-            accs, msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col=user_col or 'F', profile_col=profile_col or 'E')
-            if accs:
-                self.account_map = accs
-                self.log(f"📥 {msg}")
+        sheet_loaded = False
+        domain_sheet_maps = {}
+
+        if sheet_url:
+            if target_domain in ("shopee.ph", "shopee.com.my"):
+                accs, msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col=effective_user_col, profile_col=profile_col or 'E')
+                if accs:
+                    self.account_map = accs
+                    sheet_loaded = True
+                    domain_sheet_maps[target_domain] = accs
+                    self.log(f"📥 {msg}")
+                else:
+                    self.log(f"⚠️ {msg}")
+            elif target_domain is None:
+                ph_accs, ph_msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col='F', profile_col=profile_col or 'E')
+                my_accs, my_msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col='I', profile_col=profile_col or 'E')
+                if ph_accs:
+                    domain_sheet_maps["shopee.ph"] = ph_accs
+                    self.account_map = ph_accs
+                    self.log(f"📥 [PH] {ph_msg}")
+                if my_accs:
+                    domain_sheet_maps["shopee.com.my"] = my_accs
+                    self.log(f"📥 [MY] {my_msg}")
+            elif "User|Pass" in fmt or "EZAff" in fmt:
+                accs, msg = extractor.fetch_accounts_from_google_sheet(sheet_url, user_col=effective_user_col, profile_col=profile_col or 'E')
+                if accs:
+                    self.account_map = accs
+                    self.log(f"📥 {msg}")
             
         default_pass = self.default_pass_entry.get().strip() if hasattr(self, 'default_pass_entry') else 'Khoa01@c'
         if not default_pass:
@@ -2100,6 +2187,14 @@ class GemloginCookieGUI:
                     break
                 row = self.profile_rows[p_id]
                 p_name = row.name
+
+                # Bỏ qua ngay nếu Cột F (Shopee PH) hoặc Cột I (Shopee MY) trên Google Sheet trống
+                if target_domain in ("shopee.ph", "shopee.com.my") and sheet_url and sheet_loaded:
+                    sheet_u = extractor.lookup_username_for_profile(domain_sheet_maps.get(target_domain, {}), p_name)
+                    if not sheet_u:
+                        self.log(f"⏭️ [{p_id}] {p_name}: Cột {effective_user_col} ({target_domain}) trên Google Sheet trống -> Bỏ qua không lấy cookie!")
+                        self.ui_update_queue.put(('status', (p_id, f"Bỏ qua (Trống cột {effective_user_col})", STATUS_READY)))
+                        continue
                 
                 is_already_running = p_id in self.running_ids_before
                 status_str = "đang chạy sẵn" if is_already_running else "đang mở trình duyệt..."
@@ -2159,7 +2254,14 @@ class GemloginCookieGUI:
                 # Save cookies to output file
                 proxy_str = extractor.extract_profile_proxy(p_info)
                 wrote_profile = False
+                skipped_by_sheet = False
                 for domain, (cookie_str, logged_in) in formatted.items():
+                    if domain in ("shopee.ph", "shopee.com.my") and domain in domain_sheet_maps:
+                        dom_col = extractor.resolve_user_col_for_domain(domain)
+                        if not extractor.lookup_username_for_profile(domain_sheet_maps[domain], p_name):
+                            self.log(f"   ⏭️ [{p_id}] {p_name}: Cột {dom_col} ({domain}) trên Google Sheet trống -> Bỏ qua không lấy cookie")
+                            skipped_by_sheet = True
+                            continue
                     if not logged_in:
                         self.log(f"   ⚠️ [{p_id}] {p_name}: Chưa đăng nhập Shopee ({domain}) — Bỏ qua không xuất")
                         continue
@@ -2169,7 +2271,7 @@ class GemloginCookieGUI:
                         p_path = p_info.get('profile_path') if isinstance(p_info, dict) else f"F:\\gemlogin\\profiles\\{p_id}"
                         uname = extractor.fetch_shopee_username(cookie_str, domain=domain, ws_url=ws_url, profile_path=p_path)
                         if not uname:
-                            acc_map = getattr(self, 'account_map', {}) or {}
+                            acc_map = domain_sheet_maps.get(domain) or getattr(self, 'account_map', {}) or {}
                             uname = extractor.lookup_username_for_profile(acc_map, p_name)
                             
                     out_line = extractor.build_export_line(
@@ -2204,6 +2306,8 @@ class GemloginCookieGUI:
                     else:
                         csv_file.flush() # Ensure data is written
                     self.ui_update_queue.put(('status', (p_id, "Thành công", STATUS_SUCCESS)))
+                elif skipped_by_sheet:
+                    self.ui_update_queue.put(('status', (p_id, "Bỏ qua (Trống Sheet)", STATUS_READY)))
                 else:
                     self.ui_update_queue.put(('status', (p_id, "Chưa login", STATUS_WARNING)))
                 
