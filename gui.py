@@ -96,101 +96,78 @@ def check_remote_version():
         
     return None
 
+class _BoolVarProxy:
+    """Biến boolean siêu nhẹ thay tk.BooleanVar để không tạo hàng trăm biến Tcl/Tk khi có 500+ profile"""
+    def __init__(self, row, initial=False):
+        self._row = row
+        self._val = bool(initial)
+
+    def get(self):
+        return self._val
+
+    def set(self, value):
+        new_val = bool(value)
+        if self._val != new_val:
+            self._val = new_val
+            self._row._sync_check_to_tree()
+
 class ProfileRow:
-    def __init__(self, parent, profile, on_change_callback):
+    """Đối tượng đại diện 1 dòng profile trên ttk.Treeview (0 HWND con -> kéo cửa sổ mượt tuyệt đối)"""
+    _COLOR_TAG_MAP = {
+        STATUS_READY: "st_ready",
+        STATUS_RUNNING: "st_running",
+        STATUS_WARNING: "st_warning",
+        STATUS_SUCCESS: "st_success",
+        STATUS_ERROR: "st_error",
+    }
+
+    def __init__(self, tree, profile, on_change_callback=None):
+        self.tree = tree
         self.profile = profile
         self.id = profile['id']
+        self.iid = str(self.id)
         self.name = profile['name']
         self.profile_path = profile.get('profile_path', '')
-        
-        self.frame = tk.Frame(parent, bg=BG_CARD, height=35)
-        self.frame.pack(fill=tk.X, pady=1)
-        self.frame.pack_propagate(False)
-        
-        # Checkbox variable
-        self.var = tk.BooleanVar(value=False)
-        self.cb = tk.Checkbutton(
-            self.frame, 
-            variable=self.var, 
-            bg=BG_CARD, 
-            activebackground=BG_CARD,
-            selectcolor="#ffffff",
-            command=on_change_callback
-        )
-        self.cb.pack(side=tk.LEFT, padx=10)
-        
-        # ID label
-        self.id_lbl = tk.Label(
-            self.frame, 
-            text=f"#{self.id}", 
-            fg=TEXT_GRAY, 
-            bg=BG_CARD, 
-            font=("Arial", 10, "bold"),
-            width=6,
-            anchor="w"
-        )
-        self.id_lbl.pack(side=tk.LEFT, padx=5)
-        
-        # Name label
-        self.name_lbl = tk.Label(
-            self.frame, 
-            text=self.name, 
-            fg=TEXT_WHITE, 
-            bg=BG_CARD, 
-            font=("Arial", 10),
-            anchor="w"
-        )
-        self.name_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=5)
-        
-        # System running state label (whether it was running before we started)
+        self.on_change_callback = on_change_callback
+
+        self.var = _BoolVarProxy(self, False)
         self.sys_status = "Đóng"
-        self.sys_lbl = tk.Label(
-            self.frame,
-            text=self.sys_status,
-            fg=STATUS_READY,
-            bg=BG_DARK,
-            font=("Arial", 9),
-            padx=6,
-            pady=2
-        )
-        self.sys_lbl.pack(side=tk.RIGHT, padx=10)
-        
-        # Extract status label
         self.status = "Sẵn sàng"
         self.status_color = STATUS_READY
-        self.status_lbl = tk.Label(
-            self.frame, 
-            text=self.status, 
-            fg=STATUS_READY, 
-            bg=BG_CARD, 
-            font=("Arial", 9, "bold"),
-            width=12,
-            anchor="center"
-        )
-        self.status_lbl.pack(side=tk.RIGHT, padx=10)
-        
-        # Hover effect
-        self.frame.bind("<Enter>", lambda e: self.on_hover(True))
-        self.frame.bind("<Leave>", lambda e: self.on_hover(False))
-        
-    def on_hover(self, is_hover):
-        color = BG_HOVER if is_hover else BG_CARD
-        self.frame.config(bg=color)
-        self.cb.config(bg=color, activebackground=color)
-        self.id_lbl.config(bg=color)
-        self.name_lbl.config(bg=color)
-        self.status_lbl.config(bg=color)
-        
+        self.is_visible = True
+
+        self._insert_to_tree()
+
+    def _row_values(self):
+        chk = "☑" if self.var.get() else "☐"
+        return (chk, f"#{self.id}", self.name, self.status, self.sys_status)
+
+    def _row_tags(self):
+        tag = self._COLOR_TAG_MAP.get(self.status_color, "st_ready")
+        if self.var.get():
+            return (tag, "checked_row")
+        return (tag,)
+
+    def _insert_to_tree(self):
+        if not self.tree.exists(self.iid):
+            self.tree.insert("", tk.END, iid=self.iid, values=self._row_values(), tags=self._row_tags())
+
+    def _sync_check_to_tree(self):
+        if self.tree.exists(self.iid):
+            self.tree.set(self.iid, "chk", "☑" if self.var.get() else "☐")
+            self.tree.item(self.iid, tags=self._row_tags())
+
     def set_status(self, text, color):
         self.status = text
         self.status_color = color
-        self.status_lbl.config(text=text, fg=color)
-        
+        if self.tree.exists(self.iid):
+            self.tree.set(self.iid, "status", text)
+            self.tree.item(self.iid, tags=self._row_tags())
+
     def set_sys_status(self, is_running):
-        if is_running:
-            self.sys_lbl.config(text="Đang Chạy", fg=STATUS_RUNNING, bg="#332200")
-        else:
-            self.sys_lbl.config(text="Đóng", fg=STATUS_READY, bg=BG_DARK)
+        self.sys_status = "🟢 Đang Chạy" if is_running else "Đóng"
+        if self.tree.exists(self.iid):
+            self.tree.set(self.iid, "sys", self.sys_status)
 
 class GemloginCookieGUI:
     def __init__(self, root):
@@ -213,6 +190,33 @@ class GemloginCookieGUI:
         self.style.theme_use('clam')
         self.style.configure(".", background=BG_DARK, foreground=TEXT_WHITE)
         self.style.configure("TProgressbar", thickness=15, troughcolor=BG_CARD, background=ACCENT_ORANGE)
+        self.style.configure(
+            "Profile.Treeview",
+            background=BG_CARD,
+            foreground=TEXT_WHITE,
+            fieldbackground=BG_DARK,
+            rowheight=30,
+            font=("Arial", 10),
+            borderwidth=0,
+            relief="flat"
+        )
+        self.style.configure(
+            "Profile.Treeview.Heading",
+            background="#262626",
+            foreground=TEXT_GRAY,
+            font=("Arial", 9, "bold"),
+            relief="flat",
+            borderwidth=0
+        )
+        self.style.map(
+            "Profile.Treeview",
+            background=[("selected", "#2f3640")],
+            foreground=[("selected", TEXT_WHITE)]
+        )
+        self.style.map(
+            "Profile.Treeview.Heading",
+            background=[("active", "#333333")]
+        )
         
         self.setup_ui()
         self.load_config()
@@ -291,10 +295,21 @@ class GemloginCookieGUI:
         self.left_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.left_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
+        self._last_left_panel_size = (0, 0)
+        self._last_left_canvas_w = 0
         def _update_left_scrollregion(event=None):
+            if event is not None:
+                sz = (event.width, event.height)
+                if sz == self._last_left_panel_size:
+                    return
+                self._last_left_panel_size = sz
             self.left_canvas.configure(scrollregion=self.left_canvas.bbox("all"))
+        def _on_left_canvas_resize(event):
+            if event.width != self._last_left_canvas_w:
+                self._last_left_canvas_w = event.width
+                self.left_canvas.itemconfig(self.left_panel_window, width=event.width)
         self.left_panel.bind("<Configure>", _update_left_scrollregion)
-        self.left_canvas.bind('<Configure>', lambda event: self.left_canvas.itemconfig(self.left_panel_window, width=event.width))
+        self.left_canvas.bind('<Configure>', _on_left_canvas_resize)
 
         # 1. Config Section
         config_title = tk.Label(
@@ -724,38 +739,46 @@ class GemloginCookieGUI:
         )
         self.retry_error_btn.pack(side=tk.LEFT, padx=(2, 2), ipady=2)
         
-        # Scrollable Canvas for profile list
+        # High-performance Treeview for profile list (1 HWND duy nhất -> kéo/di chuyển cửa sổ không lag)
         self.canvas_frame = tk.Frame(self.profile_list_frame, bg=BG_DARK)
         self.canvas_frame.pack(fill=tk.BOTH, expand=True)
-        
-        self.canvas = tk.Canvas(self.canvas_frame, bg=BG_DARK, borderwidth=0, highlightthickness=0)
-        self.scrollbar = ttk.Scrollbar(self.canvas_frame, orient="vertical", command=self.canvas.yview)
-        
-        self.scrollable_frame = tk.Frame(self.canvas, bg=BG_DARK)
-        
-        self.scrollable_frame.bind(
-            "<Configure>",
-            lambda e: self.canvas.configure(
-                scrollregion=self.canvas.bbox("all")
-            )
+
+        self.profile_tree = ttk.Treeview(
+            self.canvas_frame,
+            columns=("chk", "id", "name", "status", "sys"),
+            show="headings",
+            selectmode="none",
+            style="Profile.Treeview"
         )
-        
-        self.canvas_window = self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
-        
-        # Configure canvas window width to resize dynamically with the canvas
-        self.canvas.bind('<Configure>', lambda event: self.canvas.itemconfig(self.canvas_window, width=event.width))
-        
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        
-        self.canvas.pack(side="left", fill="both", expand=True)
+        self.profile_tree.heading("chk", text="☐", command=self.toggle_all_visible_profiles)
+        self.profile_tree.heading("id", text="ID")
+        self.profile_tree.heading("name", text="Tên Profile")
+        self.profile_tree.heading("status", text="Trạng thái")
+        self.profile_tree.heading("sys", text="Gemlogin")
+
+        self.profile_tree.column("chk", width=46, minwidth=42, stretch=False, anchor="center")
+        self.profile_tree.column("id", width=72, minwidth=55, stretch=False, anchor="w")
+        self.profile_tree.column("name", width=260, minwidth=140, stretch=True, anchor="w")
+        self.profile_tree.column("status", width=190, minwidth=130, stretch=False, anchor="center")
+        self.profile_tree.column("sys", width=98, minwidth=80, stretch=False, anchor="center")
+
+        self.profile_tree.tag_configure("st_ready", foreground=TEXT_WHITE, background=BG_CARD)
+        self.profile_tree.tag_configure("st_running", foreground=STATUS_RUNNING, background=BG_CARD)
+        self.profile_tree.tag_configure("st_warning", foreground=STATUS_WARNING, background=BG_CARD)
+        self.profile_tree.tag_configure("st_success", foreground=STATUS_SUCCESS, background=BG_CARD)
+        self.profile_tree.tag_configure("st_error", foreground=STATUS_ERROR, background=BG_CARD)
+        self.profile_tree.tag_configure("checked_row", background="#263238")
+
+        self.scrollbar = ttk.Scrollbar(self.canvas_frame, orient="vertical", command=self.profile_tree.yview)
+        self.profile_tree.configure(yscrollcommand=self.scrollbar.set)
+
+        self.profile_tree.pack(side="left", fill="both", expand=True)
         self.scrollbar.pack(side="right", fill="y")
-        
-        # Add mouse wheel support for both left and right panels
+
+        self.profile_tree.bind("<Button-1>", self.on_profile_tree_click)
         self.left_canvas.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_left_mousewheel))
         self.left_panel.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_left_mousewheel))
-        self.canvas.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_mousewheel))
-        self.scrollable_frame.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_mousewheel))
-        self.root.bind_all("<MouseWheel>", self.on_mousewheel)
+        self.profile_tree.bind("<Enter>", lambda e: self.root.unbind_all("<MouseWheel>"))
         
         # Log frame at the bottom of the right column (Cao 30%)
         self.log_frame = tk.LabelFrame(
@@ -784,20 +807,40 @@ class GemloginCookieGUI:
         self.log_text.pack(side="left", fill="both", expand=True)
         self.log_scrollbar.pack(side="right", fill="y")
         
-        self.log_frame.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_log_mousewheel))
-        self.log_text.bind("<Enter>", lambda e: self.root.bind_all("<MouseWheel>", self.on_log_mousewheel))
+        self.log_frame.bind("<Enter>", lambda e: self.root.unbind_all("<MouseWheel>"))
+        self.log_text.bind("<Enter>", lambda e: self.root.unbind_all("<MouseWheel>"))
         
         # Make log text read-only
         self.log_text.config(state=tk.DISABLED)
         
-    def on_mousewheel(self, event):
-        self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-        
+    def on_profile_tree_click(self, event):
+        region = self.profile_tree.identify("region", event.x, event.y)
+        if region not in ("cell", "tree"):
+            return
+        iid = self.profile_tree.identify_row(event.y)
+        if not iid:
+            return
+        try:
+            p_id = int(iid)
+        except ValueError:
+            p_id = iid
+        row = self.profile_rows.get(p_id)
+        if row is not None:
+            row.var.set(not row.var.get())
+            self.update_stats()
+
+    def toggle_all_visible_profiles(self):
+        visible = [r for r in self.profile_rows.values() if r.is_visible]
+        if not visible:
+            return
+        all_checked = all(r.var.get() for r in visible)
+        for r in visible:
+            r.var.set(not all_checked)
+        self.profile_tree.heading("chk", text="☐" if all_checked else "☑")
+        self.update_stats()
+
     def on_left_mousewheel(self, event):
         self.left_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-        
-    def on_log_mousewheel(self, event):
-        self.log_text.yview_scroll(int(-1*(event.delta/120)), "units")
         
     def browse_output(self):
         filename = filedialog.asksaveasfilename(
@@ -1067,37 +1110,38 @@ class GemloginCookieGUI:
         search_query = self.search_var.get().lower().strip()
         selected_group = self.group_var.get()
         
-        # Scroll back to top when filtering
-        self.canvas.yview_moveto(0)
-        
+        target_group_id = None
+        if selected_group not in ("Tất cả nhóm", "Không có nhóm"):
+            for g in self.groups:
+                if g['name'] == selected_group:
+                    target_group_id = str(g['id'])
+                    break
+
+        vis_idx = 0
         for p_id, row in self.profile_rows.items():
             # Lọc theo nhóm
-            group_match = True
             if selected_group == "Tất cả nhóm":
                 group_match = True
             elif selected_group == "Không có nhóm":
                 group_match = (row.profile.get('group_id', 'noGroup') == 'noGroup')
             else:
-                # Tìm group_id từ tên group
-                group_match = False
-                for g in self.groups:
-                    if g['name'] == selected_group and str(row.profile.get('group_id', '')) == str(g['id']):
-                        group_match = True
-                        break
+                group_match = (target_group_id is not None and str(row.profile.get('group_id', '')) == target_group_id)
             
             # Lọc theo từ khóa tìm kiếm
-            search_match = True
-            if search_query:
-                search_match = (search_query in str(p_id) or search_query in row.name.lower())
+            search_match = (not search_query) or (search_query in str(p_id) or search_query in row.name.lower())
             
             if group_match and search_match:
-                row.frame.pack(fill=tk.X, pady=1)
+                row.is_visible = True
+                self.profile_tree.move(row.iid, "", vis_idx)
+                vis_idx += 1
             else:
-                row.frame.pack_forget()
+                row.is_visible = False
+                self.profile_tree.detach(row.iid)
+        self.profile_tree.yview_moveto(0)
                 
     def select_all_profiles(self):
         for row in self.profile_rows.values():
-            if row.frame.winfo_ismapped(): # Only select visible ones
+            if row.is_visible:
                 row.var.set(True)
         self.update_stats()
         
@@ -1108,10 +1152,7 @@ class GemloginCookieGUI:
         
     def select_running_profiles(self):
         for p_id, row in self.profile_rows.items():
-            if p_id in self.running_ids_before:
-                row.var.set(True)
-            else:
-                row.var.set(False)
+            row.var.set(p_id in self.running_ids_before)
         self.update_stats()
         
     def select_range_profiles(self):
@@ -1132,7 +1173,7 @@ class GemloginCookieGUI:
         if from_val > to_val:
             from_val, to_val = to_val, from_val
             
-        visible_rows = [row for row in self.profile_rows.values() if row.frame.winfo_ismapped()]
+        visible_rows = [row for row in self.profile_rows.values() if row.is_visible]
         if not visible_rows:
             return
             
@@ -1181,7 +1222,7 @@ class GemloginCookieGUI:
                 return True
             return False
 
-        visible_rows = [row for row in self.profile_rows.values() if row.frame.winfo_ismapped()]
+        visible_rows = [row for row in self.profile_rows.values() if row.is_visible]
         target_rows = visible_rows if any(_is_failed(r) for r in visible_rows) else list(self.profile_rows.values())
 
         failed_ids = []
@@ -1223,9 +1264,10 @@ class GemloginCookieGUI:
         if hasattr(self, 'refresh_btn') and self.refresh_btn:
             self.refresh_btn.config(state=tk.DISABLED, text="⏳ Đang tải...")
         
-        # Xóa danh sách profile cũ trên giao diện
-        for row in self.profile_rows.values():
-            row.frame.destroy()
+        # Xóa danh sách profile cũ trên Treeview (chỉ 1 lệnh thay vì destroy 3000 widget)
+        for row in list(self.profile_rows.values()):
+            if self.profile_tree.exists(row.iid):
+                self.profile_tree.delete(row.iid)
         self.profile_rows.clear()
         self.profiles = []
         self.update_stats()
@@ -1301,10 +1343,10 @@ class GemloginCookieGUI:
             self.update_stats()
             return
             
-        # Create row widgets in UI
+        # Create lightweight Treeview rows (0 child HWNDs)
         for p in self.profiles:
             p_id = p['id']
-            row = ProfileRow(self.scrollable_frame, p, self.update_stats)
+            row = ProfileRow(self.profile_tree, p, self.update_stats)
             self.profile_rows[p_id] = row
             
             # Check running state
@@ -1767,6 +1809,16 @@ class GemloginCookieGUI:
             else:
                 self.log(f"⚠️ {msg}")
             
+        sheet_reporter = extractor.GoogleSheetReporter(sheet_url, profile_col=profile_col or 'E', status_col='C') if sheet_url else None
+        def report_sheet_error(p_id, p_name, err_text, dom=None):
+            if not sheet_reporter or not err_text:
+                return
+            ok_sh, msg_sh = sheet_reporter.write_error(p_name, err_text, domain=dom)
+            if ok_sh:
+                self.log(f"📝 [{p_id}] {p_name}: {msg_sh}")
+            else:
+                self.log(f"⚠️ [{p_id}] {p_name}: Không ghi được cột C ({msg_sh})")
+
         default_pass = self.default_pass_entry.get().strip() if hasattr(self, 'default_pass_entry') else 'Khoa01@c'
         if not default_pass:
             default_pass = 'Khoa01@c'
@@ -1848,6 +1900,7 @@ class GemloginCookieGUI:
             if not debug_addr:
                 self.log(f"❌ [{p_id}] {p_name}: Không thể khởi động profile")
                 self.ui_update_queue.put(('status', (p_id, "Lỗi khởi động", STATUS_ERROR)))
+                report_sheet_error(p_id, p_name, "Lỗi khởi động profile", target_domain)
                 with file_lock:
                     processed_count += 1
                     self.ui_update_queue.put(('progress', (processed_count, total_selected)))
@@ -1859,6 +1912,7 @@ class GemloginCookieGUI:
                 if not ws_url:
                     self.log(f"❌ [{p_id}] {p_name}: Không tìm thấy cổng CDP")
                     self.ui_update_queue.put(('status', (p_id, "Lỗi CDP", STATUS_ERROR)))
+                    report_sheet_error(p_id, p_name, "Lỗi kết nối CDP", target_domain)
                     with file_lock:
                         processed_count += 1
                         self.ui_update_queue.put(('progress', (processed_count, total_selected)))
@@ -1868,9 +1922,10 @@ class GemloginCookieGUI:
                 cookie_tuple = None
                 saved_user = ""
                 used_password = password_candidates[0]
+                last_login_error = ""
 
                 def poll_login_attempt(user_label="", pw_label=""):
-                    nonlocal is_logged_in, cookie_tuple, ua
+                    nonlocal is_logged_in, cookie_tuple, ua, last_login_error
                     for tick in range(8):
                         if self.stop_requested:
                             break
@@ -1881,14 +1936,18 @@ class GemloginCookieGUI:
                         cookie_tuple = fmt_c.get(target_domain)
                         if cookie_tuple and cookie_tuple[1]:
                             is_logged_in = True
+                            last_login_error = ""
                             u_disp = f" '{user_label}'" if user_label else ""
                             p_disp = f" (Pass: {pw_label})" if pw_label else ""
                             self.log(f"🎉 [{p_id}] {p_name}: Đăng nhập bằng User + Pass{u_disp}{p_disp} thành công!")
                             return True
-                        # Nếu sau 4 giây Shopee báo sai tài khoản/mật khẩu (và không phải Captcha) -> dừng sớm để thử mật khẩu tiếp theo
-                        if tick >= 1 and extractor.check_login_error_presence(ws_url) and not extractor.check_captcha_or_otp_presence(ws_url):
-                            self.log(f"⚠️ [{p_id}] {p_name}: Mật khẩu '{pw_label}' chưa khớp, chuyển thử mật khẩu tiếp theo...")
-                            return False
+                        # Nếu sau 4 giây Shopee báo lỗi (VD: 'Invalid account or password') và không phải Captcha -> ghi nhận lý do & thử mật khẩu tiếp theo
+                        if tick >= 1:
+                            err_reason = extractor.detect_login_error_reason(ws_url)
+                            if err_reason and not extractor.check_captcha_or_otp_presence(ws_url):
+                                last_login_error = err_reason
+                                self.log(f"⚠️ [{p_id}] {p_name}: {err_reason} (Pass '{pw_label}'), chuyển thử tiếp...")
+                                return False
                     # Bắt Captcha/OTP nếu có
                     if not is_logged_in and extractor.check_captcha_or_otp_presence(ws_url):
                         self.log(f"⚠️ [{p_id}] {p_name}: Phát hiện Captcha/OTP! Đang chờ bạn thao tác giải (tối đa 90 giây)...")
@@ -1904,8 +1963,11 @@ class GemloginCookieGUI:
                             cookie_tuple = fmt_c.get(target_domain)
                             if cookie_tuple and cookie_tuple[1]:
                                 is_logged_in = True
+                                last_login_error = ""
                                 self.log(f"🎉 [{p_id}] {p_name}: Đã phát hiện giải Captcha/OTP thành công!")
                                 return True
+                        if not is_logged_in:
+                            last_login_error = "Lỗi Captcha/OTP"
                     return False
                 
                 # 0. Kiểm tra trước: Profile đã login Shopee sẵn chưa?
@@ -2010,11 +2072,17 @@ class GemloginCookieGUI:
                             cookie_tuple = formatted.get(target_domain)
                             if cookie_tuple and cookie_tuple[1]:
                                 is_logged_in = True
+                                last_login_error = ""
                                 self.log(f"🎉 [{p_id}] {p_name}: Đã phát hiện giải Captcha/OTP thành công!")
                                 break
+                        if not is_logged_in and not last_login_error:
+                            last_login_error = "Lỗi Captcha/OTP"
                     
                 # 3. Kiểm tra bổ sung nếu Shopee cần thêm 2-3s để ghi session cookie hoặc chuyển hướng
                 if not is_logged_in:
+                    page_err_before_nav = extractor.detect_login_error_reason(ws_url)
+                    if page_err_before_nav and not last_login_error:
+                        last_login_error = page_err_before_nav
                     time.sleep(3)
                     try:
                         ws_chk = websocket.create_connection(ws_url, suppress_origin=True, timeout=5)
@@ -2072,14 +2140,13 @@ class GemloginCookieGUI:
                     status_color = STATUS_SUCCESS
                     act_note = " [Ghi đè trùng]" if write_action == "updated" else (" [Ghi nối tiếp]" if write_action == "appended" else "")
                     self.log(f"✅ [{p_id}] {p_name}: Trích xuất thành công{act_note}! (User: {uname or 'N/A'} | Pass: {used_password} | Proxy: {proxy_str or 'Không'})")
-                elif cookie_str:
-                    status_text = "Lỗi / Chưa login"
-                    status_color = STATUS_ERROR
-                    self.log(f"⚠️ [{p_id}] {p_name}: Chưa nhận phiên đăng nhập")
                 else:
-                    status_text = "Không có cookie"
+                    page_err_final = extractor.detect_login_error_reason(ws_url)
+                    final_err = last_login_error or page_err_final or ("Chưa nhận phiên đăng nhập" if cookie_str else "Không có cookie")
+                    status_text = final_err
                     status_color = STATUS_ERROR
-                    self.log(f"❌ [{p_id}] {p_name}: Không tìm thấy cookie")
+                    self.log(f"❌ [{p_id}] {p_name}: Chưa lấy được cookie ({final_err})")
+                    report_sheet_error(p_id, p_name, final_err, target_domain)
                     
                 self.ui_update_queue.put(('status', (p_id, status_text, status_color)))
                 with file_lock:
@@ -2147,6 +2214,16 @@ class GemloginCookieGUI:
                     self.account_map = accs
                     self.log(f"📥 {msg}")
             
+        sheet_reporter = extractor.GoogleSheetReporter(sheet_url, profile_col=profile_col or 'E', status_col='C') if sheet_url else None
+        def report_sheet_error(p_id, p_name, err_text, dom=None):
+            if not sheet_reporter or not err_text:
+                return
+            ok_sh, msg_sh = sheet_reporter.write_error(p_name, err_text, domain=dom)
+            if ok_sh:
+                self.log(f"📝 [{p_id}] {p_name}: {msg_sh}")
+            else:
+                self.log(f"⚠️ [{p_id}] {p_name}: Không ghi được cột C ({msg_sh})")
+
         default_pass = self.default_pass_entry.get().strip() if hasattr(self, 'default_pass_entry') else 'Khoa01@c'
         if not default_pass:
             default_pass = 'Khoa01@c'
@@ -2220,6 +2297,7 @@ class GemloginCookieGUI:
                 else:
                     self.log(f"❌ Không thể khởi động profile [{p_id}] {p_name}")
                     self.ui_update_queue.put(('status', (p_id, "Lỗi khởi động", STATUS_ERROR)))
+                    report_sheet_error(p_id, p_name, "Lỗi khởi động profile", target_domain)
                     
             if not opened_in_batch:
                 # Update progress even if failed
@@ -2245,18 +2323,21 @@ class GemloginCookieGUI:
                 if not ws_url:
                     self.log(f"❌ Không lấy được WebSocket cho [{p_id}] {p_name}")
                     self.ui_update_queue.put(('status', (p_id, "Lỗi kết nối", STATUS_ERROR)))
+                    report_sheet_error(p_id, p_name, "Lỗi kết nối CDP", target_domain)
                     continue
                     
                 cookies_list, ua = extractor.extract_cookies_via_cdp(ws_url, target_domain=target_domain, mobile_ua=mobile_ua)
                 if not cookies_list:
                     self.log(f"⚠️ Không tìm thấy cookie Shopee nào trong [{p_id}] {p_name}")
                     self.ui_update_queue.put(('status', (p_id, "Không có cookie", STATUS_ERROR)))
+                    report_sheet_error(p_id, p_name, "Không có cookie", target_domain)
                     continue
                     
                 formatted = extractor.format_cookies(cookies_list, target_domain=target_domain, clean_mode=clean_cookie)
                 if not formatted:
                     self.log(f"⚠️ Không có cookie khớp quốc gia được chọn trong [{p_id}] {p_name}")
                     self.ui_update_queue.put(('status', (p_id, "Trống cookie", STATUS_ERROR)))
+                    report_sheet_error(p_id, p_name, "Trống cookie", target_domain)
                     continue
                     
                 # Save cookies to output file
@@ -2316,7 +2397,10 @@ class GemloginCookieGUI:
                 elif skipped_by_sheet:
                     self.ui_update_queue.put(('status', (p_id, "Bỏ qua (Trống Sheet)", STATUS_READY)))
                 else:
-                    self.ui_update_queue.put(('status', (p_id, "Chưa login", STATUS_WARNING)))
+                    page_err = extractor.detect_login_error_reason(ws_url)
+                    err_lbl = page_err or "Chưa đăng nhập Shopee"
+                    self.ui_update_queue.put(('status', (p_id, err_lbl, STATUS_WARNING)))
+                    report_sheet_error(p_id, p_name, err_lbl, target_domain)
                 
             # 3. Auto-close profiles opened by this script (keep the ones that were running before)
             for item in opened_in_batch:

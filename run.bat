@@ -64,22 +64,22 @@ exit /b
 echo [OK] Python: "%PY%"
 echo.
 
-:: Cai thu vien websocket-client va psutil neu thieu
-echo [*] Kiem tra thu vien websocket-client va psutil...
-"%PY%" -c "import websocket, psutil" >nul 2>&1
+:: Cai thu vien can thiet neu thieu
+echo [*] Kiem tra thu vien websocket-client, psutil, gspread, google-auth...
+"%PY%" -c "import websocket, psutil, gspread, google.oauth2" >nul 2>&1
 if errorlevel 1 (
-    echo [*] Dang cai dat websocket-client va psutil...
-    "%PY%" -m pip install --user websocket-client psutil
+    echo [*] Dang cai dat thu vien...
+    "%PY%" -m pip install --user websocket-client psutil gspread google-auth
     if errorlevel 1 (
         color 0c
         echo [x] LOI: Khong the cai thu vien!
-        echo [*] Thu chay: pip install websocket-client psutil
+        echo [*] Thu chay: pip install websocket-client psutil gspread google-auth
         pause
         exit /b
     )
     echo [OK] Da cai xong thu vien.
 ) else (
-    echo [OK] websocket-client va psutil da san sang.
+    echo [OK] Cac thu vien da san sang.
 )
 echo.
 

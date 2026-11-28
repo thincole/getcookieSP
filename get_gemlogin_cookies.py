@@ -1286,6 +1286,135 @@ def lookup_username_for_profile(account_map, profile_name):
             return account_map[alt_key]
     return ""
 
+def find_google_credentials_file():
+    """
+    Tự động tìm file Google Service Account JSON hợp lệ trên máy (không bao giờ đẩy lên git).
+    """
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(base_dir, "credentials.json"),
+        os.path.join(base_dir, "service_account.json"),
+        r"E:\0 - Post SP phone\credentials.json",
+        r"E:\0 - duet phone\credentials\service_account.json",
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if data.get("type") == "service_account" and data.get("private_key"):
+                    return path
+            except Exception:
+                pass
+    return None
+
+def parse_google_sheet_id_and_gid(sheet_url):
+    sheet_url = (sheet_url or "").strip()
+    m = re.search(r'/spreadsheets/d/([a-zA-Z0-9-_]+)', sheet_url)
+    if not m:
+        return None, None
+    sheet_id = m.group(1)
+    gid_m = re.search(r'[#&?]gid=([0-9]+)', sheet_url)
+    gid = int(gid_m.group(1)) if gid_m else None
+    return sheet_id, gid
+
+class GoogleSheetReporter:
+    """
+    Ghi trạng thái lỗi lấy cookie trực tiếp vào cột C của Google Sheet theo đúng dòng profile (cột E).
+    Khởi tạo 1 lần cho mỗi đợt chạy để cache ánh xạ tên profile -> số dòng và tránh gọi thừa API.
+    """
+    def __init__(self, sheet_url, profile_col="E", status_col="C", creds_path=None):
+        import threading
+        self.sheet_url = (sheet_url or "").strip()
+        self.profile_col = (profile_col or "E").strip().upper()
+        self.status_col = (status_col or "C").strip().upper()
+        self.creds_path = creds_path or find_google_credentials_file()
+        self._lock = threading.Lock()
+        self._ws = None
+        self._row_map = {}
+        self._init_done = False
+        self._init_error = None
+
+    def _ensure_connected(self):
+        if self._init_done:
+            return self._ws is not None
+        self._init_done = True
+        if not self.sheet_url:
+            self._init_error = "Chưa có Link Google Sheet"
+            return False
+        if not self.creds_path:
+            self._init_error = "Không tìm thấy file credentials.json (Service Account)"
+            return False
+        sheet_id, gid = parse_google_sheet_id_and_gid(self.sheet_url)
+        if not sheet_id:
+            self._init_error = "Link Google Sheet không hợp lệ"
+            return False
+        try:
+            import gspread
+            from google.oauth2.service_account import Credentials
+            creds = Credentials.from_service_account_file(
+                self.creds_path,
+                scopes=["https://www.googleapis.com/auth/spreadsheets"]
+            )
+            gc = gspread.authorize(creds)
+            sh = gc.open_by_key(sheet_id)
+            ws = sh.get_worksheet_by_id(gid) if gid is not None else sh.sheet1
+            if ws is None:
+                ws = sh.sheet1
+            p_col_idx = col_letter_to_index(self.profile_col) + 1
+            if p_col_idx <= 0:
+                p_col_idx = 5  # Cột E
+            col_vals = ws.col_values(p_col_idx)
+            row_map = {}
+            for row_idx, raw_name in enumerate(col_vals, start=1):
+                key = (raw_name or "").strip().upper()
+                if key:
+                    row_map[key] = row_idx
+            self._ws = ws
+            self._row_map = row_map
+            return True
+        except Exception as e:
+            self._init_error = f"Lỗi kết nối Google Sheet API: {e}"
+            return False
+
+    def _find_row_number(self, profile_name):
+        if not self._row_map or not profile_name:
+            return None
+        k = str(profile_name).strip().upper()
+        if k in self._row_map:
+            return self._row_map[k]
+        m = re.match(r'^([A-Z]+)(\d)0(\d{1,3})$', k)
+        if m:
+            prefix, series_digit, tail = m.group(1), int(m.group(2)), int(m.group(3))
+            alt_key = f"{prefix}{series_digit * 100 + tail}"
+            if alt_key in self._row_map:
+                return self._row_map[alt_key]
+        return None
+
+    def write_error(self, profile_name, error_text, domain=None):
+        """
+        Ghi nội dung lỗi vào cột C (hoặc self.status_col) đúng dòng của profile trên Google Sheet.
+        Trả về (ok: bool, message: str).
+        """
+        if not error_text:
+            return False, "Không có nội dung lỗi"
+        with self._lock:
+            if not self._ensure_connected():
+                return False, self._init_error or "Chưa kết nối được Google Sheet"
+            row_num = self._find_row_number(profile_name)
+            if not row_num:
+                return False, f"Không tìm thấy dòng của '{profile_name}' ở cột {self.profile_col}"
+            s_col_idx = col_letter_to_index(self.status_col) + 1
+            if s_col_idx <= 0:
+                s_col_idx = 3  # Cột C
+            qg = get_country_code(domain).upper() if domain else ""
+            val = f"{error_text} ({qg})" if (qg and f"({qg})" not in error_text) else str(error_text)
+            try:
+                self._ws.update_cell(row_num, s_col_idx, val)
+                return True, f"Đã ghi lỗi '{val}' vào ô {self.status_col}{row_num} trên Google Sheet"
+            except Exception as e:
+                return False, f"Lỗi ghi vào ô {self.status_col}{row_num}: {e}"
+
 def perform_auto_form_login(ws_url, domain="shopee.ph", username="", password="Khoa01@c"):
     """
     Tự động điền Username & Mật khẩu vào form đăng nhập Shopee, đợi React cập nhật state rồi click nút LOG IN.
@@ -1678,37 +1807,82 @@ def check_captcha_or_otp_presence(ws_url):
     except Exception:
         return False
 
-def check_login_error_presence(ws_url):
+def detect_login_error_reason(ws_url):
     """
-    Kiểm tra xem trang đăng nhập Shopee có hiển thị thông báo sai tài khoản/mật khẩu hay lỗi login không,
-    để chuyển nhanh sang mật khẩu dự phòng (ví dụ Khoa01@c -> Khoa01@@c) mà không cần đợi hết 16 giây.
+    Đọc thông báo lỗi đăng nhập đang hiển thị trên trang Shopee (ví dụ:
+    'Invalid account or password. Please reset your password if you have trouble logging in.').
+    Trả về chuỗi lý do ngắn gọn bằng tiếng Việt (vd: 'Sai user/pass') hoặc '' nếu không thấy lỗi.
     """
     try:
         ws = websocket.create_connection(ws_url, suppress_origin=True, timeout=4)
         check_js = """
         (() => {
             const url = window.location.href.toLowerCase();
-            if (!url.includes('buyer/login')) return false;
             const bodyText = (document.body.innerText || '').toLowerCase();
-            const errKeywords = [
-                'incorrect',
-                'is wrong',
-                'login failed',
+            if (url.includes('/traffic/error') || url.includes('error?home_url') || bodyText.includes('page unavailable') || bodyText.includes('something went wrong')) {
+                return 'traffic_error';
+            }
+            const wrongCredKeywords = [
+                'invalid account or password',
+                'invalid account',
+                'please reset your password',
+                'account or password is incorrect',
+                'account and/or password is incorrect',
+                'incorrect password',
+                'wrong password',
                 'does not exist',
-                'không đúng',
+                'tài khoản hoặc mật khẩu không đúng',
                 'sai mật khẩu',
-                'đăng nhập không thành công',
                 'tài khoản không tồn tại'
             ];
-            return errKeywords.some(k => bodyText.includes(k));
+            if (wrongCredKeywords.some(k => bodyText.includes(k))) {
+                return 'wrong_cred';
+            }
+            const bannedKeywords = [
+                'account has been banned',
+                'account is frozen',
+                'account has been suspended',
+                'account is disabled',
+                'tài khoản bị khóa',
+                'tài khoản đã bị khóa',
+                'tài khoản bị hạn chế'
+            ];
+            if (bannedKeywords.some(k => bodyText.includes(k))) {
+                return 'account_banned';
+            }
+            if (url.includes('buyer/login')) {
+                const genericKeywords = [
+                    'login failed',
+                    'too many attempts',
+                    'please try again later',
+                    'đăng nhập không thành công'
+                ];
+                if (genericKeywords.some(k => bodyText.includes(k))) {
+                    return 'login_failed';
+                }
+            }
+            return '';
         })()
         """
         ws.send(json.dumps({'id': 502, 'method': 'Runtime.evaluate', 'params': {'expression': check_js, 'returnByValue': True}}))
-        res = json.loads(ws.recv()).get('result', {}).get('result', {}).get('value', False)
+        code = json.loads(ws.recv()).get('result', {}).get('result', {}).get('value', '')
         ws.close()
-        return bool(res)
+        reason_map = {
+            'wrong_cred': 'Sai user/pass',
+            'account_banned': 'Tài khoản bị khoá',
+            'traffic_error': 'Lỗi Traffic/Mạng',
+            'login_failed': 'Đăng nhập thất bại'
+        }
+        return reason_map.get(code, '')
     except Exception:
-        return False
+        return ''
+
+def check_login_error_presence(ws_url):
+    """
+    Kiểm tra xem trang đăng nhập Shopee có hiển thị thông báo sai tài khoản/mật khẩu hay lỗi login không,
+    để chuyển nhanh sang mật khẩu dự phòng (ví dụ Khoa01@c -> Khoa01@@c) mà không cần đợi hết 16 giây.
+    """
+    return bool(detect_login_error_reason(ws_url))
 
 def extract_cookies_via_cdp(ws_url, target_domain=None, mobile_ua=False):
     """

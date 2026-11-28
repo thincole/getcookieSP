@@ -8,6 +8,10 @@ shopee_cookies*.txt
 shopee_cookies*.csv
 *.txt.bak
 
+# Google Service Account private keys
+*credentials*.json
+service_account.json
+
 # Archives
 *.rar
 *.zip
