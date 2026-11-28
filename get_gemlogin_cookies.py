@@ -2080,6 +2080,84 @@ def build_export_line(fmt, p_name, cookie_str, username="", password="", proxy="
         return f"{export_name}|{cookie_str}|{username or ''}|{password or ''}|{proxy or ''}"
     return f"{export_name}|{cookie_str}"
 
+def _extract_txt_record_key(line):
+    """
+    Lấy khoá nhận diện duy nhất của 1 dòng trong file TXT cookie để so sánh trùng lặp:
+    - Định dạng có dấu '|' (Tên|Cookie hoặc Profile|Cookie|User|Pass|Proxy): dùng cột đầu tiên (VD: PHPH5001)
+    - Định dạng Chỉ Cookie: dùng SPC_U=<uid> (nếu có), nếu không thì dùng toàn bộ chuỗi cookie.
+    """
+    s = (line or "").strip()
+    if not s:
+        return None
+    if "|" in s:
+        head = s.split("|", 1)[0].strip().upper()
+        if head:
+            return ("name", head)
+    m = re.search(r'(?:^|;\s*)SPC_U=([^;\s]+)', s)
+    if m:
+        return ("spc_u", m.group(1).strip())
+    return ("raw", s)
+
+def upsert_txt_cookie_line(output_file, out_line, lock=None):
+    """
+    Ghi 1 dòng cookie vào file TXT:
+    - Luôn giữ nguyên dữ liệu đã có trong file (không xoá nội dung cũ).
+    - Nếu phát hiện dòng trùng khoá (trùng tên profile như PHPH5001 hoặc trùng SPC_U) -> ghi đè tại chỗ (và loại bỏ bản trùng thừa).
+    - Nếu chưa tồn tại -> ghi nối tiếp vào cuối file.
+    Trả về 'updated' (ghi đè) hoặc 'appended' (ghi nối tiếp).
+    """
+    import threading
+    new_line = (out_line or "").strip()
+    if not new_line:
+        return "skipped"
+
+    def _do_upsert():
+        parent_dir = os.path.dirname(os.path.abspath(output_file))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+
+        existing_lines = []
+        if os.path.exists(output_file):
+            with open(output_file, "r", encoding="utf-8", errors="ignore") as f:
+                existing_lines = [ln.rstrip("\r\n") for ln in f if ln.strip()]
+
+        new_key = _extract_txt_record_key(new_line)
+        updated_lines = []
+        replaced = False
+
+        for ln in existing_lines:
+            if new_key is not None and _extract_txt_record_key(ln) == new_key:
+                if not replaced:
+                    updated_lines.append(new_line)
+                    replaced = True
+                continue
+            updated_lines.append(ln)
+
+        if not replaced:
+            updated_lines.append(new_line)
+
+        content = "\n".join(updated_lines) + "\n"
+        tmp_path = f"{output_file}.tmp.{os.getpid()}.{threading.get_ident()}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8", newline="\n") as tf:
+                tf.write(content)
+            os.replace(tmp_path, output_file)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+            with open(output_file, "w", encoding="utf-8", newline="\n") as f:
+                f.write(content)
+
+        return "updated" if replaced else "appended"
+
+    if lock is not None:
+        with lock:
+            return _do_upsert()
+    return _do_upsert()
+
 def get_country_code(domain):
     domain = (domain or "").lower()
     if "shopee.vn" in domain: return "vn"
@@ -2215,13 +2293,10 @@ def main():
     running_before = get_running_profiles()
     print(f"Phát hiện {len(running_before)} profile đang chạy sẵn trên máy: {list(running_before)}")
     
-    # Chuẩn bị file kết quả (hỗ trợ .txt và .csv)
+    # Chuẩn bị file kết quả (hỗ trợ .txt upsert ghi đè trùng/nối tiếp và .csv)
     is_txt = args.output.endswith('.txt')
-    file_exists = os.path.exists(args.output)
     
-    if is_txt:
-        txt_file = open(args.output, mode="w", encoding="utf-8")
-    else:
+    if not is_txt:
         csv_file = open(args.output, mode="w", encoding="utf-8", newline="")
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(["Profile ID", "Profile Name", "Domain", "Status", "Cookie", "User Agent", "Exported At"])
@@ -2296,8 +2371,9 @@ def main():
                     uname = fetch_shopee_username(cookie_str, domain=domain, ws_url=ws_url)
                 if is_txt:
                     out_line = build_export_line(args.format, p_name, cookie_str, username=uname, password=args.password, proxy=proxy_str, domain=domain or target_domain)
-                    txt_file.write(f"{out_line}\n")
-                    print(f"   ✅ Đã lấy cookie [{domain}] -> {p_name} | User: {uname or '(trống)'} | Proxy: {proxy_str or 'Không'}")
+                    action = upsert_txt_cookie_line(args.output, out_line)
+                    act_lbl = "ghi đè" if action == "updated" else "nối tiếp"
+                    print(f"   ✅ Đã lấy cookie [{domain}] ({act_lbl}) -> {p_name} | User: {uname or '(trống)'} | Proxy: {proxy_str or 'Không'}")
                 else:
                     login_status = "Logged In" if logged_in else "Not Logged In"
                     csv_writer.writerow([
@@ -2314,9 +2390,7 @@ def main():
                 
             if wrote_any:
                 success_count += 1
-                if is_txt:
-                    txt_file.flush()
-                else:
+                if not is_txt:
                     csv_file.flush() # Đẩy dữ liệu xuống đĩa ngay lập tức
             
         # 3. Đóng các profile được mở bởi script (không đóng các profile chạy sẵn)
@@ -2330,9 +2404,7 @@ def main():
                 
         processed_count += len(batch)
         
-    if is_txt:
-        txt_file.close()
-    else:
+    if not is_txt:
         csv_file.close()
     print(f"\n=== Hoàn thành! ===")
     print(f"Đã xử lý: {processed_count} profile.")

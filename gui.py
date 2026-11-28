@@ -1778,13 +1778,18 @@ class GemloginCookieGUI:
         self.log(f"🔑 Mật khẩu mặc định thử lần lượt: {' -> '.join(password_candidates)}")
         
         self.running_ids_before = extractor.get_running_profiles()
-        is_txt = output_file.endswith('.txt')
+        is_txt = output_file.lower().endswith('.txt')
         file_lock = threading.Lock()
         file_mode = "a" if (append_mode and os.path.exists(output_file)) else "w"
         
         try:
             if is_txt:
-                txt_file = open(output_file, mode=file_mode, encoding="utf-8")
+                parent_dir = os.path.dirname(os.path.abspath(output_file))
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                # Kiểm tra quyền ghi mà không làm mất dữ liệu cũ trong file TXT
+                with open(output_file, mode="a", encoding="utf-8"):
+                    pass
             else:
                 need_header = (file_mode == "w") or (not os.path.exists(output_file)) or (os.path.getsize(output_file) == 0)
                 csv_file = open(output_file, mode=file_mode, encoding="utf-8", newline="")
@@ -2054,18 +2059,19 @@ class GemloginCookieGUI:
                         domain=target_domain
                     )
                         
+                    write_action = ""
                     with file_lock:
                         success_count += 1
                         if is_txt:
-                            txt_file.write(f"{out_line}\n")
-                            txt_file.flush()
+                            write_action = extractor.upsert_txt_cookie_line(output_file, out_line)
                         else:
                             now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                             csv_writer.writerow([p_id, p_name, target_domain, "Đã đăng nhập", cookie_str, ua, now_str])
                             csv_file.flush()
                     status_text = "Đã lấy Cookie (Đã login)"
                     status_color = STATUS_SUCCESS
-                    self.log(f"✅ [{p_id}] {p_name}: Trích xuất thành công! (User: {uname or 'N/A'} | Pass: {used_password} | Proxy: {proxy_str or 'Không'})")
+                    act_note = " [Ghi đè trùng]" if write_action == "updated" else (" [Ghi nối tiếp]" if write_action == "appended" else "")
+                    self.log(f"✅ [{p_id}] {p_name}: Trích xuất thành công{act_note}! (User: {uname or 'N/A'} | Pass: {used_password} | Proxy: {proxy_str or 'Không'})")
                 elif cookie_str:
                     status_text = "Lỗi / Chưa login"
                     status_color = STATUS_ERROR
@@ -2090,9 +2096,7 @@ class GemloginCookieGUI:
             executor.map(worker_process_profile, selected_ids)
             
         try:
-            if is_txt:
-                txt_file.close()
-            else:
+            if not is_txt:
                 csv_file.close()
         except Exception:
             pass
@@ -2152,11 +2156,15 @@ class GemloginCookieGUI:
         self.running_ids_before = extractor.get_running_profiles()
         
         # Prepare output file
-        is_txt = output_file.endswith('.txt')
+        is_txt = output_file.lower().endswith('.txt')
         file_mode = "a" if (append_mode and os.path.exists(output_file)) else "w"
         try:
             if is_txt:
-                txt_file = open(output_file, mode=file_mode, encoding="utf-8")
+                parent_dir = os.path.dirname(os.path.abspath(output_file))
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                with open(output_file, mode="a", encoding="utf-8"):
+                    pass
             else:
                 need_header = (file_mode == "w") or (not os.path.exists(output_file)) or (os.path.getsize(output_file) == 0)
                 csv_file = open(output_file, mode=file_mode, encoding="utf-8", newline="")
@@ -2283,8 +2291,9 @@ class GemloginCookieGUI:
                     )
                         
                     if is_txt:
-                        txt_file.write(f"{out_line}\n")
-                        self.log(f"   ✅ Đã xuất [{domain}] -> {p_name} | User: {uname or '(trống)'} | Pass: {default_pass} | Proxy: {proxy_str or 'Không'}")
+                        write_action = extractor.upsert_txt_cookie_line(output_file, out_line)
+                        act_note = " [Ghi đè trùng]" if write_action == "updated" else " [Ghi nối tiếp]"
+                        self.log(f"   ✅ Đã xuất [{domain}]{act_note} -> {p_name} | User: {uname or '(trống)'} | Pass: {default_pass} | Proxy: {proxy_str or 'Không'}")
                     else:
                         login_status = "Logged In" if logged_in else "Not Logged In"
                         csv_writer.writerow([
@@ -2301,9 +2310,7 @@ class GemloginCookieGUI:
                     
                 if wrote_profile:
                     success_count += 1
-                    if is_txt:
-                        txt_file.flush()
-                    else:
+                    if not is_txt:
                         csv_file.flush() # Ensure data is written
                     self.ui_update_queue.put(('status', (p_id, "Thành công", STATUS_SUCCESS)))
                 elif skipped_by_sheet:
@@ -2323,9 +2330,7 @@ class GemloginCookieGUI:
             # Update progress bar
             self.ui_update_queue.put(('progress', (min(i + batch_size, total_selected), total_selected)))
             
-        if is_txt:
-            txt_file.close()
-        else:
+        if not is_txt:
             csv_file.close()
         self.ui_update_queue.put(('finished', (success_count, total_selected)))
         
